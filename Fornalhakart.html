@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Fornalha Kart — Jogo</title>
+<style>
+  body{font-family:Inter, Arial, sans-serif;background:#0b0b0d;color:#eee;margin:0;display:flex;flex-direction:column;align-items:center}
+  header{width:100%;padding:12px 18px;background:#111;border-bottom:1px solid #222;display:flex;justify-content:space-between;align-items:center}
+  h1{margin:0;font-size:18px}
+  .container{display:flex;gap:12px;padding:18px;max-width:1200px;width:100%}
+  .left{flex:1;min-width:420px}
+  .right{width:360px;background:#0f0f11;border:1px solid #222;padding:12px;border-radius:8px}
+  canvas{width:100%;height:auto;background:#061018;border-radius:8px;display:block}
+  .panel{margin-bottom:12px}
+  label{display:block;font-size:13px;margin-bottom:6px;color:#cfcfcf}
+  input,select,button,textarea{width:100%;padding:8px;border-radius:6px;border:1px solid #2b2b2b;background:#0b0b0d;color:#eee}
+  .row{display:flex;gap:8px}
+  .small{width:48%}
+  .players{display:flex;flex-direction:column;gap:6px}
+  .player-line{display:flex;gap:8px;align-items:center}
+  .badge{width:18px;height:18px;border-radius:4px;border:1px solid #222;display:inline-block}
+  .deck{display:flex;gap:8px;flex-wrap:wrap}
+  .card{background:#111;border:1px solid #222;padding:8px;border-radius:6px;font-size:13px;width:100%}
+  .log{height:200px;overflow:auto;background:#070709;border-radius:6px;padding:8px;border:1px solid #222;font-size:13px}
+  footer{padding:12px;font-size:12px;color:#9a9a9a}
+  .big-btn{padding:10px;font-weight:600;background:linear-gradient(90deg,#ff8a00,#ff3b3b);border:none;color:#111;border-radius:8px;cursor:pointer}
+  .muted{color:#9a9a9a;font-size:13px}
+  .track-info{display:flex;justify-content:space-between;gap:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔥 Fornalha Kart — Jogo (single-file)</h1>
+  <div class="muted">Até 10 jogadores • 2d6 • Pista curvada</div>
+</header>
+
+<div class="container">
+  <div class="left">
+    <canvas id="track" width="900" height="600"></canvas>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button id="rollBtn" class="big-btn">🎲 Jogar Dados</button>
+      <button id="drawCard" class="big-btn" style="background:linear-gradient(90deg,#42a5f5,#7b1fa2)">🃏 Comprar Carta</button>
+      <button id="endTurn" class="big-btn" style="background:linear-gradient(90deg,#4caf50,#2e7d32)">⏭️ Encerrar Turno</button>
+    </div>
+    <div class="track-info" style="margin-top:8px">
+      <div class="muted">Local: Parque Fechado → Pódio</div>
+      <div class="muted" id="turnInfo">Aguardando jogadores...</div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="panel">
+      <label>Nickname</label>
+      <input id="nick" placeholder="Seu nome"/>
+      <label style="margin-top:8px">Cor do kart</label>
+      <select id="colorSelect">
+        <option value="#ff3b3b">Vermelho</option>
+        <option value="#42a5f5">Azul</option>
+        <option value="#ffd54f">Amarelo</option>
+        <option value="#66bb6a">Verde</option>
+        <option value="#ab47bc">Roxo</option>
+        <option value="#ff7043">Laranja</option>
+        <option value="#90a4ae">Cinza</option>
+        <option value="#ec407a">Rosa</option>
+        <option value="#8d6e63">Marrom</option>
+        <option value="#29b6f6">Ciano</option>
+      </select>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="createBtn">Criar Sala (host)</button>
+        <button id="joinBtn">Entrar em Sala</button>
+      </div>
+      <div style="margin-top:8px" class="muted">Modo de conexão: Manual (cópia/cola de SDP) — fácil de usar sem servidor</div>
+    </div>
+
+    <div class="panel">
+      <label>Sinalização (SDP)</label>
+      <textarea id="sdpBox" rows="6" placeholder="Cole aqui o SDP do host ou mostre o seu quando solicitado"></textarea>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button id="createOffer">Gerar Offer (host)</button>
+        <button id="createAnswer">Gerar Answer (cliente)</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <label>Jogadores na sala</label>
+      <div class="players" id="playersList"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="startGame">Iniciar Jogo</button>
+        <button id="copyState">Copiar Estado (JSON)</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <label>Baralho (pré-visualização)</label>
+      <div class="deck" id="deckPreview"></div>
+    </div>
+
+    <div class="panel">
+      <label>Registro do jogo</label>
+      <div class="log" id="log"></div>
+    </div>
+
+  </div>
+</div>
+
+<footer>Arquivo local. Para jogar com amigos: envie este arquivo HTML para eles ou hospede em um servidor estático. Para conexão em tempo real sem servidor, use a troca manual de SDP (copiar/colar).</footer>
+
+<script>
+/* --------------------- Game data & rules --------------------- */
+const MAX_PLAYERS = 10;
+const TRACK_SPACES = 40; // number of spaces around the track
+const startSpace = 0;
+const podiumSpace = TRACK_SPACES - 1;
+
+const CARDS = [
+  {text:"Você não pode ir na etapa e teve que usar descarte obrigatório, o que te favoreceu , avance 2 casas",type:"move",value:2},
+  {text:"Você não pode ir na etapa e teve que usar descarte obrigatório, o que te prejudicou , volte 2 casas",type:"move",value:-2},
+  {text:"você foi punido com um stop n go, porque o dono do kartódromo bateu em você",type:"stopngo",value:1},
+  {text:"Jogue os dados se cair número iguais, chupe um sacolé e volte 7 casas.",type:"conditional_equal",value:-7},
+  {text:"Utilize a carta especial do Descarte: Descarte 0 e passe à frente de todos que foram nas últimas etapas.",type:"descarte0",value:0},
+  {text:"O piloto da frente está olhando pra trás. Avance 2 casas",type:"move",value:2},
+  {text:"Júlio jogou alguém pra fora na sua frente, jogue o dado novamente",type:"reroll",value:0},
+  {text:"Você pegou um kart bala, sua próxima rodada será duplicada",type:"double_next",value:0},
+  {text:"você pegou um kart jaca, o resultado do seu dado será dividido por 2.",type:"half_next",value:0},
+  {text:"Piloto dive bomb está se aproximando. Ganhou um Dive bomb. Volte 5 casas.",type:"move",value:-5},
+  {text:"Você chegou depois do briefing das 8:30, mas sua corrida é as 10h, volte 2 casas",type:"move",value:-2},
+  {text:"você encontrou o tranca-rua, fique onde está por 3 rodadas",type:"stun",value:3},
+  {text:"Seu kart está ruim, porém o Gilvan está correndo sua bateria! Volte para o parque fechado e role o dado, rodada após rodada até tirar 6 e voltar pra pista com kart reserva!",type:"gilvan_reserve",value:0},
+  {text:"gilvan apareceu na sua bateria: fique uma rodada sem correr",type:"stun",value:1}
+];
+
+function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a;}
+
+/* --------------------- UI references --------------------- */
+const canvas = document.getElementById('track');
+const ctx = canvas.getContext('2d');
+const rollBtn = document.getElementById('rollBtn');
+const drawCardBtn = document.getElementById('drawCard');
+const endTurnBtn = document.getElementById('endTurn');
+const logEl = document.getElementById('log');
+const playersList = document.getElementById('playersList');
+const deckPreview = document.getElementById('deckPreview');
+const turnInfo = document.getElementById('turnInfo');
+
+/* --------------------- Game state --------------------- */
+let state = {
+  players: [], // {id,nick,color,pos,stun,extra,nextMoveModifier}
+  turnIndex:0,
+  deck:[],
+  discard:[],
+  started:false,
+  hostId:null,
+  localId:null,
+  isHost:false
+};
+
+/* --------------------- Networking (manual WebRTC) --------------------- */
+let pcs = {}; // peer connections keyed by peerId
+let dataChannels = {};
+let localNickname = '';
+let localColor = '#ff3b3b';
+let localId = ()=>'local-' + Math.random().toString(36).slice(2,9);
+
+/* Helper: log */
+function log(msg){
+  const p = document.createElement('div'); p.textContent='['+new Date().toLocaleTimeString()+'] '+msg;
+  logEl.prepend(p);
+}
+
+/* --------------------- Track drawing --------------------- */
+/* We'll draw a curvy oval-ish track with TRACK_SPACES positions around */
+function drawTrack(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const w = canvas.width, h = canvas.height;
+  // draw outer track
+  ctx.save();
+  ctx.translate(w/2,h/2);
+  // track path: parametric ellipse + sinusoidal to mimic curves
+  const R = Math.min(w,h)/2 - 40;
+  // draw spaces
+  for(let i=0;i<TRACK_SPACES;i++){
+    const t = i/TRACK_SPACES * Math.PI*2;
+    const r = R - (20 * Math.sin(2*t));
+    const x = Math.cos(t)*r, y = Math.sin(t)*(r*0.7);
+    // compute perpendicular for box
+    ctx.beginPath();
+    ctx.fillStyle = '#0b0b0d';
+    ctx.strokeStyle = '#1f1f1f';
+    ctx.lineWidth=1;
+    ctx.arc(x,y,18,0,Math.PI*2);
+    ctx.fill();
+    ctx.stroke();
+    // index number
+    ctx.fillStyle='#9a9a9a'; ctx.font='12px Arial';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(i===0 ? 'P' : (i===podiumSpace? '🏆' : i), x, y);
+  }
+  // Draw karts
+  state.players.forEach((pl, idx)=>{
+    const i = pl.pos % TRACK_SPACES;
+    const t = i/TRACK_SPACES * Math.PI*2;
+    const r = R - (20 * Math.sin(2*t));
+    const x = Math.cos(t)*r, y = Math.sin(t)*(r*0.7);
+    // offset a bit depending on index for stacking
+    const ox = (idx%2===0? -10:10);
+    ctx.beginPath();
+    // kart body
+    ctx.fillStyle = pl.color || '#ff3b3b';
+    ctx.roundRect(x+ox-12,y-8,24,16,4);
+    ctx.fill();
+    // wheels
+    ctx.fillStyle='#222';
+    ctx.fillRect(x+ox-10,y+6,6,4);
+    ctx.fillRect(x+ox+4,y+6,6,4);
+    // nick
+    ctx.fillStyle='#fff'; ctx.font='11px Arial';
+    ctx.fillText(pl.nick, x+ox, y-20);
+  });
+  ctx.restore();
+}
+CanvasRenderingContext2D.prototype.roundRect = function (x,y,w,h,r){
+  if (w<0){x+=w;w=-w}
+  if (h<0){y+=h;h=-h}
+  if (typeof r==='number') r={tl:r,tr:r,br:r,bl:r};
+  this.beginPath();
+  this.moveTo(x+r.tl,y);
+  this.arcTo(x+w,y,x+w,y+h,r.tr);
+  this.arcTo(x+w,y+h,x,y+h,r.br);
+  this.arcTo(x,y+h,x,y,r.bl);
+  this.arcTo(x,y,x+w,y,r.tl);
+  this.closePath();
+  return this;
+}
+
+/* --------------------- Game logic --------------------- */
+function resetDeck(){
+  state.deck = shuffle(CARDS.slice());
+  state.discard = [];
+}
+function addLocalPlayer(nick,color){
+  const id = localId();
+  const p = {id,nick,color,pos:0,stun:0,doubleNext:false,halfNext:false,skipNext:false,host:false};
+  state.players.push(p);
+  state.localId = id;
+  state.local = p;
+  log('Você entrou como '+nick);
+  updatePlayersUI();
+  sendState();
+  drawTrack();
+}
+function updatePlayersUI(){
+  playersList.innerHTML='';
+  state.players.forEach((p,idx)=>{
+    const div = document.createElement('div'); div.className='player-line';
+    const s = document.createElement('span'); s.className='badge'; s.style.background=p.color;
+    div.appendChild(s);
+    const t = document.createElement('div'); t.innerHTML = '<b>'+(p.nick||'Anon')+'</b> • pos:'+p.pos+' • id:'+p.id;
+    div.appendChild(t);
+    playersList.appendChild(div);
+  });
+  deckPreview.innerHTML='';
+  for(let c of state.deck.slice(0,6)){ const d = document.createElement('div'); d.className='card'; d.textContent=c.text; deckPreview.appendChild(d)}
+  turnInfo.textContent = state.started ? ('Turno: '+(state.players[state.turnIndex]?.nick||'---')) : 'Aguardando início';
+}
+
+/* Move player and handle podium */
+function movePlayer(playerId,delta){
+  const p = state.players.find(x=>x.id===playerId);
+  if(!p) return;
+  p.pos = Math.max(0, Math.min(p.pos + delta, podiumSpace));
+  log(p.nick+' moveu '+(delta>0?'+':'')+delta+' -> pos '+p.pos);
+  if(p.pos>=podiumSpace){ log('🏆 '+p.nick+' alcançou o pódio!'); endGame(); }
+  updatePlayersUI();
+  drawTrack();
+}
+
+function endGame(){
+  state.started=false;
+  log('Jogo finalizado. Reinicie para nova partida.');
+  sendState();
+}
+
+/* Draw card and apply immediate effect */
+function drawCardFor(playerId){
+  if(state.deck.length===0) resetDeck();
+  const c = state.deck.shift();
+  state.discard.push(c);
+  log('Carta para '+playerId+': '+c.text);
+  // apply effects based on type
+  const p = state.players.find(x=>x.id===playerId);
+  if(!p) return;
+  switch(c.type){
+    case 'move': movePlayer(playerId,c.value); break;
+    case 'stopngo': p.stun = Math.max(p.stun || 0, 1); log(p.nick+' recebeu stop n go'); break;
+    case 'conditional_equal': p.pendingConditional = c.value; break;
+    case 'descarte0': // pass ahead of all who raced in last steps -> we interpret as move to one position ahead of leader
+      const leader = state.players.reduce((a,b)=> a.pos>b.pos? a:b , state.players[0]);
+      p.pos = Math.min(podiumSpace, leader.pos+1); log(p.nick+' usou Descarte 0 e passou para pos '+p.pos); break;
+    case 'reroll': p.mustReroll = true; break;
+    case 'double_next': p.doubleNext = true; break;
+    case 'half_next': p.halfNext = true; break;
+    case 'stun': p.stun = (p.stun||0) + c.value; break;
+    case 'gilvan_reserve':
+      p.pos = 0; p.inReserve = true; p.reserveUntilSix = true; log(p.nick+' voltou para parque fechado — precisa tirar 6 para voltar'); break;
+    default: break;
+  }
+  updatePlayersUI();
+  sendState();
+}
+
+/* Turn progression */
+function nextTurn(){
+  // advance turn index cyclically
+  if(state.players.length===0) return;
+  state.turnIndex = (state.turnIndex + 1) % state.players.length;
+  // skip players stunned or who have skip flag
+  for(let i=0;i<state.players.length;i++){
+    const p = state.players[state.turnIndex];
+    if(p.stun && p.stun>0){ log(p.nick+' está travado por '+p.stun+' rodadas'); p.stun--; state.turnIndex = (state.turnIndex+1)%state.players.length; continue; }
+    if(p.inReserve && p.reserveUntilSix){ log(p.nick+' está no parque fechado aguardando 6'); state.turnIndex=(state.turnIndex+1)%state.players.length; continue; }
+    break;
+  }
+  updatePlayersUI();
+  sendState();
+}
+
+/* Dice roll handling */
+function rollDiceFor(playerId){
+  const p = state.players.find(x=>x.id===playerId);
+  if(!p) return;
+  if(p.mustReroll){ log(p.nick+' tem direito a reroll'); delete p.mustReroll; sendState(); }
+  const d1 = Math.ceil(Math.random()*6);
+  const d2 = Math.ceil(Math.random()*6);
+  let total = d1 + d2;
+  log(p.nick+' rolou '+d1+' + '+d2+' = '+total);
+  if(p.doubleNext){ total *= 2; p.doubleNext=false; log('Efeito kart bala: total duplicado -> '+total); }
+  if(p.halfNext){ total = Math.floor(total/2); p.halfNext=false; log('Efeito kart jaca: total reduzido -> '+total); }
+  // conditional equal
+  if(p.pendingConditional){
+    if(d1===d2){ movePlayer(playerId, p.pendingConditional); log(p.nick+' condição satisfeita: move '+p.pendingConditional); }
+    delete p.pendingConditional;
+  }
+  movePlayer(playerId, total);
+  sendState();
+}
+
+/* --------------------- Buttons --------------------- */
+rollBtn.onclick = ()=>{
+  const active = state.players[state.turnIndex];
+  if(!active) return;
+  if(active.id !== state.localId){ alert('Não é sua vez.'); return; }
+  rollDiceFor(active.id);
+};
+drawCardBtn.onclick = ()=>{
+  const active = state.players[state.turnIndex];
+  if(!active) return;
+  if(active.id !== state.localId){ alert('Não é sua vez.'); return; }
+  drawCardFor(active.id);
+};
+endTurnBtn.onclick = ()=>{
+  if(!state.started) return;
+  nextTurn();
+};
+
+/* --------------------- Host / Lobby controls --------------------- */
+document.getElementById('createBtn').onclick = ()=>{
+  const nick = document.getElementById('nick').value || 'Host';
+  const color = document.getElementById('colorSelect').value;
+  state.hostId = localId();
+  state.isHost = true;
+  addLocalPlayer(nick,color);
+  state.players[0].host = true;
+  state.hostId = state.localId;
+  resetDeck();
+  log('Sala criada. Compartilhe a página com amigos e troquem SDPs manualmente para conectar (ou joguem local).');
+  updatePlayersUI();
+};
+document.getElementById('joinBtn').onclick = ()=>{
+  const nick = document.getElementById('nick').value || 'Player';
+  const color = document.getElementById('colorSelect').value;
+  addLocalPlayer(nick,color);
+  state.isHost = false;
+  log('Você entrou em modo cliente. Para conectar com host, troque SDP manualmente.');
+};
+document.getElementById('startGame').onclick = ()=>{
+  if(state.players.length<2){ if(!confirm('Menos de 2 jogadores. Iniciar mesmo assim?')) return; }
+  state.started=true;
+  state.turnIndex = 0;
+  log('Jogo iniciado! Turno de '+state.players[state.turnIndex].nick);
+  updatePlayersUI();
+  sendState();
+};
+document.getElementById('copyState').onclick = ()=>{
+  const s = JSON.stringify(state,null,2);
+  navigator.clipboard.writeText(s).then(()=>alert('Estado copiado para a área de transferência.'));
+};
+
+/* --------------------- Networking (manual WebRTC copy/paste) --------------------- */
+// For simplicity, each peer connects directly to the host via manual SDP exchange.
+// Host: click "Gerar Offer" for each peer; will create an offer SDP shown in text area; give that to peer.
+// Peer: paste offer in SDP box and click "Gerar Answer" -> get answer SDP -> send back to host to paste -> host finalizes.
+// This is manual but doesn't need a signaling server.
+
+async function createPeerConnection(peerId, isInitiator=true){
+  if(pcs[peerId]) return pcs[peerId];
+  const pc = new RTCPeerConnection();
+  pcs[peerId]=pc;
+  pc.onicecandidate = e => {
+    // ICE candidates are included in the SDP when copying after gathering; no incremental signaling.
+  };
+  if(isInitiator){
+    const dc = pc.createDataChannel('fornChannel');
+    dataChannels[peerId]=dc;
+    setupDataChannel(peerId,dc);
+  } else {
+    pc.ondatachannel = e => { dataChannels[peerId]=e.channel; setupDataChannel(peerId,e.channel); };
+  }
+
+  pc.onconnectionstatechange = ()=>{
+    log('Peer '+peerId+' state: '+pc.connectionState);
+  };
+  return pc;
+}
+
+function setupDataChannel(peerId,dc){
+  dc.onopen = ()=>{ log('Canal com '+peerId+' aberto'); sendStateToPeer(peerId); };
+  dc.onmessage = e => {
+    try{ const msg = JSON.parse(e.data); if(msg.type==='state'){ applyRemoteState(msg.state); log('Recebeu estado do peer'); } }
+    catch(err){ console.error(err); }
+  };
+}
+
+/* Host: generate offer for a new peer; show SDP to copy */
+document.getElementById('createOffer').onclick = async ()=>{
+  if(!state.isHost){ alert('Apenas o host deve gerar offers.'); return; }
+  const peerId = prompt('Digite um ID para esse jogador (ex: amigo1) — esse mesmo ID deve ser usado pelo cliente quando colar a answer:') || ('peer-'+Math.random().toString(36).slice(2,6));
+  const pc = await createPeerConnection(peerId,true);
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  // wait a moment for ICE to gather (best-effort)
+  setTimeout(()=>{
+    document.getElementById('sdpBox').value = pc.localDescription.sdp;
+    alert('SDP (offer) gerado. Copie e envie ao jogador. Quando receber a ANSWER, cole no mesmo box e clique OK para finalizar.');
+  },1500);
+};
+
+/* Host: paste answer SDP to finalize */
+async function finalizeHostWithAnswer(answerSdp){
+  // find pc with no remoteDescription set
+  for(const id in pcs){
+    const pc = pcs[id];
+    if(pc.remoteDescription) continue;
+    try{
+      await pc.setRemoteDescription({type:'answer',sdp:answerSdp});
+      log('Conexão com '+id+' estabelecida (host recebeu answer).');
+      // After connection, send full state
+      sendStateToPeer(id);
+      updatePlayersUI();
+    } catch(err){ alert('Falha ao aplicar answer: '+err); console.error(err); }
+    break;
+  }
+}
+
+/* Client: create answer from host offer pasted in box */
+document.getElementById('createAnswer').onclick = async ()=>{
+  const offerSdp = document.getElementById('sdpBox').value.trim();
+  if(!offerSdp){ alert('Cole o offer SDP recebido do host.'); return; }
+  const peerId = prompt('Digite o ID que o host pediu para usar para você (ex: amigo1):') || ('peer-'+Math.random().toString(36).slice(2,6));
+  const pc = await createPeerConnection(peerId,false);
+  try{
+    await pc.setRemoteDescription({type:'offer',sdp:offerSdp});
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    // show answer SDP for client to copy back to host
+    setTimeout(()=>{ document.getElementById('sdpBox').value = pc.localDescription.sdp; alert('Answer gerada. Copie e envie de volta ao host.'); },1000);
+  } catch(err){ alert('Erro ao processar offer: '+err); console.error(err); }
+};
+
+/* If user pastes an answer (host flow), finalize */
+document.getElementById('sdpBox').addEventListener('change', ()=>{
+  if(!state.isHost) return;
+  const txt = document.getElementById('sdpBox').value.trim();
+  if(!txt) return;
+  // try finalize with this as answer
+  finalizeHostWithAnswer(txt);
+});
+
+/* Send full state JSON to all connected peers */
+function sendState(){
+  // broadcast via data channels
+  for(const id in dataChannels){
+    sendStateToPeer(id);
+  }
+}
+function sendStateToPeer(peerId){
+  const dc = dataChannels[peerId];
+  if(!dc || dc.readyState!=='open') return;
+  try{ dc.send(JSON.stringify({type:'state',state})); }catch(e){console.error(e)}
+}
+
+/* Apply remote state (host authoritative) */
+function applyRemoteState(remote){
+  // Simple merge: prefer host state when available
+  if(remote.started !== undefined) state = remote;
+  updatePlayersUI();
+  drawTrack();
+}
+
+/* When page loads, draw initial track */
+drawTrack();
+updatePlayersUI();
+resetDeck();
+log('Fornalha Kart pronto. Crie uma sala e compartilhe o arquivo com os amigos. Para conexão em tempo real via WebRTC, use o fluxo: Host -> Gerar Offer -> enviar ao Player -> Player gera Answer -> enviar ao Host -> Host cola answer (finaliza).');
+</script>
+</body>
+</html>
